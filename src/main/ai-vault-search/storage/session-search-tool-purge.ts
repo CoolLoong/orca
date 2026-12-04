@@ -132,12 +132,14 @@ export class SessionSearchToolPurge {
     try {
       const before = readIndexGeneration(this.db)
       const full = this.db.prepare('DELETE FROM messages_fts WHERE rowid = ?')
+      const cjk = this.db.prepare('DELETE FROM messages_cjk_fts WHERE rowid = ?')
       const message = this.db.prepare("DELETE FROM messages WHERE id = ? AND role = 'tool'")
       // A foreign writer may have replaced a row after the deferred scan. FTS rows go last: every
       // delete from messages makes FTS5 write out what it has pending.
       const removed = ids.filter(({ id }) => message.run(Number(id)).changes)
       for (const { id } of removed) {
         full.run(Number(id))
+        cjk.run(Number(id))
       }
       const deleted = removed.length
       recordSessionSearchDeletedRows(this.db, deleted)

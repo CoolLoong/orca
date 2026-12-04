@@ -47,6 +47,9 @@ export type SessionSearchRankedCursor = {
       terms: string[]
       body: string[]
       phrase: string[]
+      cjkRuns: string[]
+      cjkRest: string[]
+      cjkMatched?: boolean
     }
     repairedTerms?: string[]
   } | null
@@ -101,7 +104,17 @@ function parseRetrieval(value: unknown): SessionSearchRankedCursor['retrieval'] 
   const terms = parseTokens(value.plan.terms)
   const body = parseTokens(value.plan.body)
   const phrase = parseTokens(value.plan.phrase)
-  if (!terms || !body || !phrase) {
+  const cjkRuns = parseTokens(value.plan.cjkRuns)
+  const cjkRest = parseTokens(value.plan.cjkRest)
+  const cjkMatched = value.plan.cjkMatched
+  if (
+    !terms ||
+    !body ||
+    !phrase ||
+    !cjkRuns ||
+    !cjkRest ||
+    (cjkMatched !== undefined && typeof cjkMatched !== 'boolean')
+  ) {
     return undefined
   }
   let repairedTerms: string[] | undefined
@@ -115,7 +128,16 @@ function parseRetrieval(value: unknown): SessionSearchRankedCursor['retrieval'] 
   return {
     // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: VALID_ROUTES contains exactly RankedCursorRoute literals.
     route: value.route as RankedCursorRoute,
-    plan: { literal, truncated, terms, body, phrase },
+    plan: {
+      literal,
+      truncated,
+      terms,
+      body,
+      phrase,
+      cjkRuns,
+      cjkRest,
+      ...(cjkMatched !== undefined ? { cjkMatched } : {})
+    },
     ...(repairedTerms !== undefined ? { repairedTerms } : {})
   }
 }
