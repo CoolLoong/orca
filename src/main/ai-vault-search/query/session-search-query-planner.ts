@@ -11,8 +11,12 @@ const STOP_WORDS = new Set(
     "these those there's im ive dont"
   ).split(' ')
 )
+const CJK_CLASS = '[\\p{scx=Han}\\p{scx=Hiragana}\\p{scx=Katakana}\\p{scx=Hangul}]'
+const CJK_RUN = new RegExp(`${CJK_CLASS}+`, 'gu')
+const CJK_CHAR = new RegExp(CJK_CLASS, 'u')
 const MAX_BODY_TERMS = 48
 const MAX_TERMS = 64
+const MAX_CJK_RUNS = 8
 
 const LITERAL_PATTERN =
   /[A-Za-z0-9_]*[a-z][A-Z][A-Za-z0-9_]*|\b[A-Z][A-Z0-9]{2,}(_[A-Z0-9]+)+\b|\b\w{2,}[._]\w{2,}\b|\b[\w.-]+\/[\w/.-]+\b|\b\w+\.(ts|tsx|js|jsx|py|rs|go|json|md|sh|yml|yaml|toml|c|cc|h|java|sql)\b|#\d{3,}|\b[A-Z]{2,6}-\d{2,}\b|[(){};=]|::|->|--\w|\b(Error|Exception|Traceback|error:|warning:)\b/
@@ -28,6 +32,13 @@ export type SessionSearchQueryPlan = {
   body: string[]
   /** Preserve stop words for phrase/AND matching because unicode61 indexes them. */
   phrase: string[]
+  cjkRuns: string[]
+  cjkRest: string[]
+  cjkMatched?: boolean
+}
+
+export function hasCjkText(text: string): boolean {
+  return CJK_CHAR.test(text)
 }
 
 export function isLiteralQuery(query: string): boolean {
@@ -71,9 +82,12 @@ export function planSessionSearchQuery(
       }
     }
   }
+  const cjkRuns = [...new Set(query.match(CJK_RUN) ?? [])].slice(0, MAX_CJK_RUNS)
   return {
     literal,
     truncated,
+    cjkRuns,
+    cjkRest: cjkRuns.length > 0 ? indexTokens(query.replace(CJK_RUN, ' '), MAX_BODY_TERMS) : [],
     terms: [...terms, ...extra].slice(0, MAX_TERMS),
     body: body.slice(0, MAX_BODY_TERMS),
     phrase: raw

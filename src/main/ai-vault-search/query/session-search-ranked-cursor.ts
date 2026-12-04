@@ -33,7 +33,10 @@ const rankedCursorSchema = lazyZodSchema(() =>
           truncated: z.boolean(),
           terms: tokens,
           body: tokens,
-          phrase: tokens
+          phrase: tokens,
+          cjkRuns: tokens,
+          cjkRest: tokens,
+          cjkMatched: z.boolean().optional()
         }),
         repairedTerms: tokens.optional()
       })
