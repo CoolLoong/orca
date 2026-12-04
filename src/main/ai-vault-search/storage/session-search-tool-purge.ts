@@ -132,12 +132,14 @@ export class SessionSearchToolPurge {
     try {
       const before = readIndexGeneration(this.db)
       const full = this.db.prepare('DELETE FROM messages_fts WHERE rowid = ?')
+      const cjk = this.db.prepare('DELETE FROM messages_cjk_fts WHERE rowid = ?')
       const message = this.db.prepare("DELETE FROM messages WHERE id = ? AND role = 'tool'")
       let deleted = 0
       for (const { id } of ids) {
         // A foreign writer may have replaced a row after the deferred scan.
         if (message.run(Number(id)).changes) {
           full.run(Number(id))
+          cjk.run(Number(id))
           deleted++
         }
       }
