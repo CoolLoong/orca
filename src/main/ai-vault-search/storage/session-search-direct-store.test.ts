@@ -221,7 +221,15 @@ describe('in-process session search writer and service invariants', () => {
       hits: [{ s: 1, m: 2, score: 1.5, d: 1 }],
       retrieval: {
         route: 'and',
-        plan: { literal: false, truncated: false, terms: ['a'], body: ['a'], phrase: [] }
+        plan: {
+          literal: false,
+          truncated: false,
+          terms: ['a'],
+          body: ['a'],
+          phrase: [],
+          cjkRuns: [],
+          cjkRest: []
+        }
       },
       incomplete: false,
       queryTruncated: false

@@ -1,6 +1,7 @@
 import type SyncDatabase from '../../sqlite/sync-database'
 import type { TranscriptMessage } from '../../ai-vault/transcripts/session-transcript-consumers'
 import { identifierShadowText } from './session-search-identifier-split'
+import { hasCjkText } from '../query/session-search-query-planner'
 
 const CHUNK_TARGET_CHARS = 8000
 
@@ -56,11 +57,13 @@ export function* searchMessageRows(
 type InsertMessageStatements = {
   insertMessage: ReturnType<SyncDatabase['prepare']>
   insertFts: ReturnType<SyncDatabase['prepare']>
+  insertCjkFts: ReturnType<SyncDatabase['prepare']>
 }
 
 type DeleteMessageStatements = {
   selectMessageIds: ReturnType<SyncDatabase['prepare']>
   deleteFts: ReturnType<SyncDatabase['prepare']>
+  deleteCjkFts: ReturnType<SyncDatabase['prepare']>
   deleteMessage: ReturnType<SyncDatabase['prepare']>
 }
 
@@ -82,6 +85,9 @@ export function insertSearchMessage(
       ),
       insertFts: db.prepare(
         'INSERT INTO messages_fts(rowid,user_text,assistant_text,tool_text,identifiers) VALUES (?,?,?,?,?)'
+      ),
+      insertCjkFts: db.prepare(
+        'INSERT INTO messages_cjk_fts(rowid,user_text,assistant_text,tool_text) VALUES (?,?,?,?)'
       )
     }
     insertStatementsByDb.set(db, stmts)
@@ -97,6 +103,9 @@ export function insertSearchMessage(
   const assistant = message.role === 'assistant' ? text : ''
   const tool = message.role === 'tool' ? text : ''
   stmts.insertFts.run(id, user, assistant, tool, identifierShadowText(text))
+  if (hasCjkText(text)) {
+    stmts.insertCjkFts.run(id, user, assistant, tool)
+  }
 }
 
 /** Delete matching metadata and FTS rows in the caller’s transaction; limit retention work per step. */
@@ -106,6 +115,7 @@ export function deleteSearchMessages(db: SyncDatabase, sessionId: number, limit 
     stmts = {
       selectMessageIds: db.prepare('SELECT id FROM messages WHERE session_row_id = ? LIMIT ?'),
       deleteFts: db.prepare('DELETE FROM messages_fts WHERE rowid = ?'),
+      deleteCjkFts: db.prepare('DELETE FROM messages_cjk_fts WHERE rowid = ?'),
       deleteMessage: db.prepare('DELETE FROM messages WHERE id = ?')
     }
     deleteStatementsByDb.set(db, stmts)
@@ -114,6 +124,7 @@ export function deleteSearchMessages(db: SyncDatabase, sessionId: number, limit 
   const ids = stmts.selectMessageIds.all(sessionId, limit) as { id: number }[]
   for (const { id } of ids) {
     stmts.deleteFts.run(id)
+    stmts.deleteCjkFts.run(id)
     stmts.deleteMessage.run(id)
   }
   return ids.length

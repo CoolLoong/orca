@@ -1,4 +1,5 @@
 import type SyncDatabase from '../../sqlite/sync-database'
+import { queryCjkMessages } from './session-search-cjk-match'
 import type { SessionSearchRoute, SessionSearchScope } from './session-search-engine-types'
 import type { SessionSearchFrozenHit } from './session-search-ranked-cursor'
 import { SessionSearchCursorError } from './session-search-page-cursor'
@@ -99,6 +100,26 @@ export class SessionSearchRetrieval {
       [...new Set(rows.map((row) => row.session_row_id))].flatMap(
         (id) => sessionCache.get(id) ?? []
       )
+    if (plan.cjkRuns.length > 0) {
+      const cjkRows = queryCjkMessages(this.db, plan, scope)
+      if (cjkRows.length > 0) {
+        const cjkSessions = this.loadSessions(
+          [...new Set(cjkRows.map((row) => row.session_row_id))],
+          scope
+        )
+        const eligible = new Set(cjkSessions.map((row) => row.id))
+        const filteredRows = cjkRows.filter((row) => eligible.has(row.session_row_id))
+        if (filteredRows.length > 0) {
+          return {
+            sessions: cjkSessions,
+            rows: filteredRows,
+            incomplete: cjkRows.length >= scope.candidateLimit,
+            route: 'phrase',
+            plan: { ...plan, cjkMatched: true }
+          }
+        }
+      }
+    }
     const exact = this.phraseThenAnd(plan, match)
     if (exact) {
       return {
