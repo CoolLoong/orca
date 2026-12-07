@@ -81,7 +81,8 @@ export function createAgentModelCatalogService(
     deps,
     memoryBinding,
     (params) => lookup.pending(params),
-    () => lifetime.signal.aborted
+    () => lifetime.signal.aborted,
+    (params) => lookup.listingPending(params)
   )
 
   const captureRead = (params: AgentModelCatalogReadParams) =>
