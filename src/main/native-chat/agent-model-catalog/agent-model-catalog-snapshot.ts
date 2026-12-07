@@ -177,7 +177,8 @@ export function createAgentModelCatalogSnapshot(
   deps: AgentModelCatalogServiceDeps,
   binding: (params: AgentModelCatalogReadParams) => AgentModelCatalogBinding | undefined,
   resolving: (params: AgentModelCatalogReadParams, bound: boolean) => boolean,
-  stopped: () => boolean
+  stopped: () => boolean,
+  listingPending: (params: AgentModelCatalogReadParams) => boolean = () => false
 ) {
   return (params: AgentModelCatalogReadParams): AgentSessionModelCatalogResult => {
     if (params.records === null || params.operation?.current() === false) {
@@ -192,7 +193,13 @@ export function createAgentModelCatalogSnapshot(
           : {})
       }
     }
-    return projectAgentModelCatalogSnapshot(deps, params, bound, resolving(params, true))
+    return projectAgentModelCatalogSnapshot(
+      deps,
+      params,
+      bound,
+      resolving(params, true),
+      listingPending(params)
+    )
   }
 }
 
@@ -200,7 +207,8 @@ export function projectAgentModelCatalogSnapshot(
   deps: AgentModelCatalogServiceDeps,
   params: AgentModelCatalogReadParams,
   bound: AgentModelCatalogBinding,
-  resolving: boolean
+  resolving: boolean,
+  listingPending = false
 ): AgentSessionModelCatalogResult {
   const listed = deps.store.observation(bound.fingerprint)
   const independent = independentAgentModelCatalog(params.agent)
@@ -251,6 +259,7 @@ export function projectAgentModelCatalogSnapshot(
     ...(!params.savedOnly &&
     !params.verifiedOnly &&
     (deps.store.isListing(bound.fingerprint) ||
+      listingPending ||
       (resolving && bound.projecting !== undefined) ||
       (resolving &&
         (deps.store.probeDue(bound.fingerprint) ||

@@ -26,6 +26,7 @@ import {
 import { withPublishedClaudeModels } from './claude-published-models'
 import { listedModels } from '../structured/launch/claude-structured-model-catalog'
 import { readClaudeCatalogObservation } from './claude-model-catalog-observation'
+import { syncClaudeGatewayModelsCache } from './claude-gateway-models-sync'
 import { readClaudeControlResponses } from '../sdk-transport/claude-control-responses'
 import { claudeStructuredLaunchArgs } from '../structured/launch/claude-structured-launch-args'
 import { AgentModelCatalogUnavailableError } from '../../native-chat/agent-model-catalog/agent-model-catalog-unavailable'
@@ -198,6 +199,10 @@ export function createClaudeModelCatalogProbe(
       sources
     )
     assertStructuredAgentResolutionCurrent(operation)
+    if (lookup !== 'saved') {
+      await syncClaudeGatewayModelsCache({ configDir, env, signal: operation?.signal })
+      assertStructuredAgentResolutionCurrent(operation)
+    }
     // A command line that may name files relative to the chat's folder runs there, reading only
     // user settings so the project's settings never narrow the account's list.
     const listIn = catalogListingDirectory(
