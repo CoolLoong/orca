@@ -18,6 +18,8 @@ export function createAgentModelCatalogLookup(
   requestKey: (params: AgentModelCatalogReadParams) => string,
   capture: (params: AgentModelCatalogReadParams) => string
 ) {
+  const listingPendingByKey = new Map<string, AgentModelCatalogRefresh>()
+  const trackedRefreshes = new WeakSet<AgentModelCatalogRefresh>()
   const launchFor = (
     params: AgentModelCatalogReadParams
   ): { key: string; launch: AgentModelCatalogLaunch } | undefined => {
@@ -54,6 +56,15 @@ export function createAgentModelCatalogLookup(
         return undefined
       }
       const refresh = refreshes.join(found.key, found.launch)
+      if (!trackedRefreshes.has(refresh)) {
+        trackedRefreshes.add(refresh)
+        listingPendingByKey.set(found.key, refresh)
+        void refresh.listing.finally(() => {
+          if (listingPendingByKey.get(found.key) === refresh) {
+            listingPendingByKey.delete(found.key)
+          }
+        })
+      }
       if (params.relist && !params.savedOnly) {
         refresh.relist()
       }
@@ -72,6 +83,14 @@ export function createAgentModelCatalogLookup(
     pending(params: AgentModelCatalogReadParams): boolean {
       const found = launchFor(params)
       return !!found && refreshes.pending(found.key)
+    },
+    listingPending(params: AgentModelCatalogReadParams): boolean {
+      const found = launchFor(params)
+      if (!found) {
+        return false
+      }
+      const refresh = listingPendingByKey.get(found.key)
+      return !!refresh && refresh.current() && refreshes.pending(found.key)
     }
   }
 }
