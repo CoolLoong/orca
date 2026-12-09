@@ -113,7 +113,7 @@ function NativeChatRewindDialog({
   const checkboxId = useId()
   const slackPosted = useNativeChatSlackMirrorContext()?.anyPosted === true
   const [availability, setAvailability] = useState<CheckpointCheckState>('checking')
-  const [restoreFiles, setRestoreFiles] = useState(true)
+  const [restoreFiles, setRestoreFiles] = useState(false)
 
   useEffect(() => {
     const abortController = new AbortController()
