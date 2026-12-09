@@ -61,7 +61,7 @@ function MobileNativeChatFileRewindSheet({
 }): React.JSX.Element {
   const t = useMobileTranslation()
   const styles = useThemedStyles(stylesSheet)
-  const [restoreFiles, setRestoreFiles] = useState(true)
+  const [restoreFiles, setRestoreFiles] = useState(false)
   const isChecking = availability === 'checking'
   const canRestoreFiles = !isChecking && availability.canRestoreFiles
   const willRestoreFiles = canRestoreFiles && restoreFiles
