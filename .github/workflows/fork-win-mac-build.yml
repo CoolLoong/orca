@@ -204,10 +204,15 @@ jobs:
         run: |
           set -euo pipefail
           codesign -dv dist/mac-arm64/Orca.app 2>&1 || true
+          version="$(node -p "require('./package.json').version")"
+          dmg="dist/orca-macos-arm64.dmg"
+          zip="dist/Orca-${version}-arm64-mac.zip"
+          ls -lh dist/
+          test -s "$dmg"
+          test -s "$zip"
           mkdir -p dist/release-stage
-          test -s dist/orca-macos-arm64.dmg
-          test -s dist/orca-macos-arm64.zip
-          cp dist/orca-macos-arm64.dmg dist/orca-macos-arm64.zip dist/release-stage/
+          cp "$dmg" dist/release-stage/orca-macos-arm64.dmg
+          cp "$zip" dist/release-stage/orca-macos-arm64.zip
           (
             cd dist/release-stage
             shasum -a 256 orca-macos-arm64.dmg orca-macos-arm64.zip > SHA256SUMS.macos.txt
