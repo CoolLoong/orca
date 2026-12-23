@@ -36,10 +36,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: fork-win-mac-build-${{ github.ref_name }}
-  cancel-in-progress: false
-
 jobs:
   build-windows:
     if: ${{ (inputs.platforms || 'both') == 'both' || inputs.platforms == 'windows' }}
@@ -370,6 +366,9 @@ jobs:
   release:
     needs: [build-windows, build-macos, build-macos-fallback]
     if: ${{ always() && inputs.upload_release && (needs.build-windows.result == 'success' || needs.build-macos.result == 'success' || needs.build-macos-fallback.result == 'success') }}
+    concurrency:
+      group: fork-win-mac-release-${{ inputs.release_tag || github.ref_name }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
