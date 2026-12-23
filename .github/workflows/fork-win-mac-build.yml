@@ -23,12 +23,13 @@ on:
           - windows
           - macos
       macos_runner:
-        description: macOS arm64 runner label (auto tries macos-15 then falls back to macos-26 if runner acquisition fails)
+        description: macOS runner label (auto tries macos-15 then falls back to macos-15-intel if runner acquisition fails)
         required: false
         default: auto
         type: choice
         options:
           - auto
+          - macos-15-intel
           - macos-15
           - macos-26
           - macos-latest
@@ -218,7 +219,7 @@ jobs:
           timeout_minutes: 45
           max_attempts: 2
           retry_wait_seconds: 30
-          command: pnpm exec electron-builder --config config/electron-builder.config.cjs --mac dmg zip --arm64 --publish never
+          command: bash -lc 'if [[ "$(uname -m)" == "arm64" ]]; then pnpm exec electron-builder --config config/electron-builder.config.cjs --mac dmg zip --arm64 --publish never; else env -u CI pnpm exec electron-builder --config config/electron-builder.config.cjs --mac dmg zip --arm64 --publish never; fi'
         env:
           ORCA_BUILD_COMMIT: ${{ github.sha }}
           ORCA_REUSE_PREPARED_NATIVE_RUNTIME: '1'
@@ -254,7 +255,7 @@ jobs:
   build-macos-fallback:
     needs: [build-macos]
     if: ${{ always() && ((inputs.platforms || 'both') == 'both' || inputs.platforms == 'macos') && (inputs.macos_runner || 'auto') == 'auto' && needs.build-macos.result != 'success' && needs.build-macos.outputs.acquired != 'true' }}
-    runs-on: macos-26
+    runs-on: macos-15-intel
     timeout-minutes: 90
     permissions:
       contents: read
@@ -330,7 +331,7 @@ jobs:
           timeout_minutes: 45
           max_attempts: 2
           retry_wait_seconds: 30
-          command: pnpm exec electron-builder --config config/electron-builder.config.cjs --mac dmg zip --arm64 --publish never
+          command: bash -lc 'if [[ "$(uname -m)" == "arm64" ]]; then pnpm exec electron-builder --config config/electron-builder.config.cjs --mac dmg zip --arm64 --publish never; else env -u CI pnpm exec electron-builder --config config/electron-builder.config.cjs --mac dmg zip --arm64 --publish never; fi'
         env:
           ORCA_BUILD_COMMIT: ${{ github.sha }}
           ORCA_REUSE_PREPARED_NATIVE_RUNTIME: '1'
@@ -509,7 +510,7 @@ jobs:
           if [[ "$MAC_RESULT" == "success" ]]; then
             mac_status="success (primary)"
           elif [[ "$MAC_FALLBACK_RESULT" == "success" ]]; then
-            mac_status="success (fallback macos-26)"
+            mac_status="success (fallback macos-15-intel)"
           else
             mac_status="${MAC_RESULT} / fallback: ${MAC_FALLBACK_RESULT}"
           fi
