@@ -13,6 +13,25 @@ on:
         required: false
         default: true
         type: boolean
+      platforms:
+        description: Target platforms to build
+        required: false
+        default: both
+        type: choice
+        options:
+          - both
+          - windows
+          - macos
+      macos_runner:
+        description: macOS arm64 runner label (auto tries macos-15 then falls back to macos-26 if runner acquisition fails)
+        required: false
+        default: auto
+        type: choice
+        options:
+          - auto
+          - macos-15
+          - macos-26
+          - macos-latest
 
 permissions:
   contents: read
@@ -23,6 +42,7 @@ concurrency:
 
 jobs:
   build-windows:
+    if: ${{ (inputs.platforms || 'both') == 'both' || inputs.platforms == 'windows' }}
     runs-on: windows-2022
     timeout-minutes: 90
     permissions:
@@ -118,14 +138,22 @@ jobs:
           retention-days: 7
 
   build-macos:
-    runs-on: macos-15
+    if: ${{ (inputs.platforms || 'both') == 'both' || inputs.platforms == 'macos' }}
+    runs-on: ${{ (inputs.macos_runner || 'auto') == 'auto' && 'macos-15' || inputs.macos_runner }}
     timeout-minutes: 90
     permissions:
       contents: read
+    outputs:
+      acquired: ${{ steps.acquire.outputs.acquired }}
     env:
       ORCA_BACKGROUND_LAUNCH: '1'
       NODE_OPTIONS: --max-old-space-size=4096
     steps:
+      - name: Mark runner acquired
+        id: acquire
+        shell: bash
+        run: echo "acquired=true" >> "$GITHUB_OUTPUT"
+
       - name: Checkout
         uses: actions/checkout@v6
         with:
@@ -227,9 +255,121 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  build-macos-fallback:
+    needs: [build-macos]
+    if: ${{ always() && ((inputs.platforms || 'both') == 'both' || inputs.platforms == 'macos') && (inputs.macos_runner || 'auto') == 'auto' && needs.build-macos.result != 'success' && needs.build-macos.outputs.acquired != 'true' }}
+    runs-on: macos-26
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+      NODE_OPTIONS: --max-old-space-size=4096
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/setup@v2
+        with:
+          install: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+
+      - name: Configure pinned Node runtime cache
+        shell: bash
+        run: echo "ORCA_NODE_RUNTIME_CACHE_DIR=$HOME/Library/Caches/orca-node-runtime" >> "$GITHUB_ENV"
+
+      - name: Cache pinned Node runtime
+        uses: actions/cache@v5
+        with:
+          path: ~/Library/Caches/orca-node-runtime
+          key: fork-orca-node-runtime-mac-arm64-${{ hashFiles('src/shared/node-runtime/node-runtime-pin.ts') }}
+
+      - name: Resolve electron-builder cache key
+        id: eb-versions
+        shell: bash
+        run: node -p "const d = require('./package.json').devDependencies; 'versions=electron' + d.electron + '-builder' + d['electron-builder']" >> "$GITHUB_OUTPUT"
+
+      - name: Cache electron-builder downloads
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+          key: fork-eb-mac-arm64-${{ steps.eb-versions.outputs.versions }}
+          restore-keys: |
+            fork-eb-mac-arm64-
+
+      - name: Install dependencies
+        uses: nick-fields/retry@v4
+        with:
+          timeout_minutes: 10
+          max_attempts: 3
+          retry_wait_seconds: 30
+          command: pnpm install --frozen-lockfile --cpu=current,arm64
+
+      - name: Install mobile dependencies
+        uses: ./.github/actions/install-mobile-dependencies
+
+      - name: Build desktop assets and native modules
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf out/orcad-template
+          pnpm run build:desktop:assets
+          pnpm run build:native
+          node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON config/scripts/orcad-distribution/prebuilds/pinned-node-downloads.mjs darwin-arm64
+          pnpm run ensure:electron-runtime
+
+      - name: Package macOS arm64 DMG and ZIP
+        uses: nick-fields/retry@v4
+        with:
+          timeout_minutes: 45
+          max_attempts: 2
+          retry_wait_seconds: 30
+          command: pnpm exec electron-builder --config config/electron-builder.config.cjs --mac dmg zip --arm64 --publish never
+        env:
+          ORCA_BUILD_COMMIT: ${{ github.sha }}
+          ORCA_REUSE_PREPARED_NATIVE_RUNTIME: '1'
+
+      - name: Stage macOS artifacts and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          codesign -dv dist/mac-arm64/Orca.app 2>&1 || true
+          version="$(node -p "require('./package.json').version")"
+          dmg="dist/orca-macos-arm64.dmg"
+          zip="dist/Orca-${version}-arm64-mac.zip"
+          ls -lh dist/
+          test -s "$dmg"
+          test -s "$zip"
+          mkdir -p dist/release-stage
+          cp "$dmg" dist/release-stage/orca-macos-arm64.dmg
+          cp "$zip" dist/release-stage/orca-macos-arm64.zip
+          (
+            cd dist/release-stage
+            shasum -a 256 orca-macos-arm64.dmg orca-macos-arm64.zip > SHA256SUMS.macos.txt
+          )
+          cat dist/release-stage/SHA256SUMS.macos.txt
+
+      - name: Upload macOS fallback artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-arm64-fallback-artifacts
+          path: dist/release-stage/*
+          if-no-files-found: error
+          retention-days: 7
+
   release:
-    needs: [build-windows, build-macos]
-    if: ${{ inputs.upload_release }}
+    needs: [build-windows, build-macos, build-macos-fallback]
+    if: ${{ always() && inputs.upload_release && (needs.build-windows.result == 'success' || needs.build-macos.result == 'success' || needs.build-macos-fallback.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -243,22 +383,35 @@ jobs:
           persist-credentials: false
 
       - name: Download Windows artifacts
+        if: ${{ needs.build-windows.result == 'success' }}
         uses: actions/download-artifact@v8
         with:
           name: windows-x64-artifacts
           path: release-assets
 
       - name: Download macOS artifacts
+        if: ${{ needs.build-macos.result == 'success' }}
         uses: actions/download-artifact@v8
         with:
           name: macos-arm64-artifacts
+          path: release-assets
+
+      - name: Download macOS fallback artifacts
+        if: ${{ needs.build-macos.result != 'success' && needs.build-macos-fallback.result == 'success' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: macos-arm64-fallback-artifacts
           path: release-assets
 
       - name: Resolve release tag and combine checksums
         id: meta
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
           INPUT_TAG: ${{ inputs.release_tag }}
+          WIN_RESULT: ${{ needs.build-windows.result }}
+          MAC_RESULT: ${{ needs.build-macos.result }}
+          MAC_FALLBACK_RESULT: ${{ needs.build-macos-fallback.result }}
         run: |
           set -euo pipefail
           version="$(node -p "require('./package.json').version")"
@@ -267,10 +420,61 @@ jobs:
             echo "::error::Invalid release_tag: $tag"
             exit 1
           fi
-          cat release-assets/SHA256SUMS.windows.txt release-assets/SHA256SUMS.macos.txt > release-assets/SHA256SUMS.txt
-          rm -f release-assets/SHA256SUMS.windows.txt release-assets/SHA256SUMS.macos.txt
+
+          win_ok=false
+          mac_ok=false
+          if [[ "$WIN_RESULT" == "success" ]]; then win_ok=true; fi
+          if [[ "$MAC_RESULT" == "success" || "$MAC_FALLBACK_RESULT" == "success" ]]; then mac_ok=true; fi
+
+          : > release-assets/SHA256SUMS.new.txt
+          if [[ -f release-assets/SHA256SUMS.windows.txt ]]; then
+            cat release-assets/SHA256SUMS.windows.txt >> release-assets/SHA256SUMS.new.txt
+          fi
+          if [[ -f release-assets/SHA256SUMS.macos.txt ]]; then
+            cat release-assets/SHA256SUMS.macos.txt >> release-assets/SHA256SUMS.new.txt
+          fi
+
+          if [[ "$win_ok" == "true" && "$mac_ok" == "true" ]]; then
+            mv release-assets/SHA256SUMS.new.txt release-assets/SHA256SUMS.txt
+          else
+            existing_dir="$(mktemp -d)"
+            if gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern 'SHA256SUMS.txt' --dir "$existing_dir" >/dev/null 2>&1; then
+              existing_assets="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+              node -e '
+                const fs = require("node:fs");
+                const parse = (p) => fs.existsSync(p)
+                  ? fs.readFileSync(p, "utf8").split(/\r?\n/).filter(Boolean).map((l) => {
+                      const m = l.match(/^([0-9a-fA-F]{64})\s+(.+)$/);
+                      return m ? [m[2].trim(), `${m[1]}  ${m[2].trim()}`] : null;
+                    }).filter(Boolean)
+                  : [];
+                const live = new Set(process.argv[3].split(/\r?\n/).filter(Boolean));
+                const merged = new Map();
+                for (const [name, line] of parse(process.argv[1])) {
+                  if (live.has(name)) merged.set(name, line);
+                }
+                for (const [name, line] of parse(process.argv[2])) {
+                  merged.set(name, line);
+                }
+                const order = ["orca-windows-setup.exe", "orca-macos-arm64.dmg", "orca-macos-arm64.zip"];
+                const out = [];
+                for (const k of order) {
+                  if (merged.has(k)) { out.push(merged.get(k)); merged.delete(k); }
+                }
+                for (const line of merged.values()) out.push(line);
+                fs.writeFileSync("release-assets/SHA256SUMS.txt", out.join("\n") + "\n");
+              ' "$existing_dir/SHA256SUMS.txt" release-assets/SHA256SUMS.new.txt "$existing_assets"
+            else
+              mv release-assets/SHA256SUMS.new.txt release-assets/SHA256SUMS.txt
+            fi
+            rm -rf "$existing_dir"
+          fi
+
+          rm -f release-assets/SHA256SUMS.windows.txt release-assets/SHA256SUMS.macos.txt release-assets/SHA256SUMS.new.txt
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "win_ok=$win_ok" >> "$GITHUB_OUTPUT"
+          echo "mac_ok=$mac_ok" >> "$GITHUB_OUTPUT"
           ls -lh release-assets/
           cat release-assets/SHA256SUMS.txt
 
@@ -280,12 +484,44 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.meta.outputs.tag }}
           VERSION: ${{ steps.meta.outputs.version }}
+          WIN_OK: ${{ steps.meta.outputs.win_ok }}
+          MAC_OK: ${{ steps.meta.outputs.mac_ok }}
+          PLATFORMS: ${{ inputs.platforms || 'both' }}
+          WIN_RESULT: ${{ needs.build-windows.result }}
+          MAC_RESULT: ${{ needs.build-macos.result }}
+          MAC_FALLBACK_RESULT: ${{ needs.build-macos-fallback.result }}
         run: |
           set -euo pipefail
           short_sha="${GITHUB_SHA:0:10}"
+          assets=()
+          if [[ "$WIN_OK" == "true" ]]; then
+            test -s release-assets/orca-windows-setup.exe
+            assets+=(release-assets/orca-windows-setup.exe)
+          fi
+          if [[ "$MAC_OK" == "true" ]]; then
+            test -s release-assets/orca-macos-arm64.dmg
+            test -s release-assets/orca-macos-arm64.zip
+            assets+=(release-assets/orca-macos-arm64.dmg release-assets/orca-macos-arm64.zip)
+          fi
+          test -s release-assets/SHA256SUMS.txt
+          assets+=(release-assets/SHA256SUMS.txt)
+
+          win_status="$WIN_RESULT"
+          if [[ "$MAC_RESULT" == "success" ]]; then
+            mac_status="success (primary)"
+          elif [[ "$MAC_FALLBACK_RESULT" == "success" ]]; then
+            mac_status="success (fallback macos-26)"
+          else
+            mac_status="${MAC_RESULT} / fallback: ${MAC_FALLBACK_RESULT}"
+          fi
+
           notes_file="$(mktemp)"
           {
             echo "Unsigned / ad-hoc fork build for \`${GITHUB_REF_NAME}\` (\`${short_sha}\`, version \`${VERSION}\`)."
+            echo ""
+            echo "### Build Status (latest run)"
+            echo "- **Windows AMD64**: \`${win_status}\`"
+            echo "- **macOS arm64**: \`${mac_status}\`"
             echo ""
             echo "### Install Notes"
             echo "- **Windows AMD64 (\`orca-windows-setup.exe\`)**: unsigned NSIS installer; click *More info -> Run anyway* on SmartScreen."
@@ -296,13 +532,6 @@ jobs:
             cat release-assets/SHA256SUMS.txt
             echo '```'
           } > "$notes_file"
-
-          assets=(
-            release-assets/orca-windows-setup.exe
-            release-assets/orca-macos-arm64.dmg
-            release-assets/orca-macos-arm64.zip
-            release-assets/SHA256SUMS.txt
-          )
 
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release edit "$TAG" \
@@ -323,9 +552,23 @@ jobs:
             echo "## Fork Win/Mac Build Published"
             echo "- Tag: \`$TAG\`"
             echo "- Commit: \`$short_sha\`"
+            echo "- Windows AMD64: \`$win_status\`"
+            echo "- macOS arm64: \`$mac_status\`"
             echo "- Release: $url"
             echo ""
             echo '```text'
             cat release-assets/SHA256SUMS.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+          missing=()
+          if [[ ( "$PLATFORMS" == "both" || "$PLATFORMS" == "windows" ) && "$WIN_OK" != "true" ]]; then
+            missing+=("windows")
+          fi
+          if [[ ( "$PLATFORMS" == "both" || "$PLATFORMS" == "macos" ) && "$MAC_OK" != "true" ]]; then
+            missing+=("macos")
+          fi
+          if (( ${#missing[@]} > 0 )); then
+            echo "::error::Published available artifacts to $TAG, but requested platform(s) failed: ${missing[*]}"
+            exit 1
+          fi
