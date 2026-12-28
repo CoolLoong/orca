@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { getMainHttpClient } from '../../network/http-client'
-import { record } from '../structured/launch/claude-structured-model-catalog'
+import { asPlainRecord } from '#shared/validation/plain-record'
 
 const GATEWAY_SYNC_TIMEOUT_MS = 4_000
 const GATEWAY_SYNC_COOLDOWN_MS = 2_000
@@ -40,8 +40,8 @@ function isEnabledFlag(value: string | undefined): boolean {
 
 async function readSettingsEnv(path: string): Promise<Record<string, string>> {
   try {
-    const parsed = record(JSON.parse(await readFile(path, 'utf8')))
-    const env = record(parsed?.env)
+    const parsed = asPlainRecord(JSON.parse(await readFile(path, 'utf8')))
+    const env = asPlainRecord(parsed?.env)
     if (!env) {
       return {}
     }
@@ -98,7 +98,7 @@ function buildGatewayModelsUrl(rawBaseUrl: string): { baseUrl: string; modelsUrl
 }
 
 function parseGatewayModelsPayload(payload: unknown): GatewayModelEntry[] {
-  const root = record(payload)
+  const root = asPlainRecord(payload)
   const rawList = Array.isArray(payload)
     ? payload
     : Array.isArray(root?.data)
@@ -109,7 +109,7 @@ function parseGatewayModelsPayload(payload: unknown): GatewayModelEntry[] {
   const seen = new Set<string>()
   const models: GatewayModelEntry[] = []
   for (const item of rawList) {
-    const row = record(item)
+    const row = asPlainRecord(item)
     const id = asNonEmptyString(row?.id)
     if (!id || seen.has(id)) {
       continue
@@ -123,7 +123,7 @@ function parseGatewayModelsPayload(payload: unknown): GatewayModelEntry[] {
 
 async function readExistingGatewayCache(path: string): Promise<GatewayCacheFile | null> {
   try {
-    const parsed = record(JSON.parse(await readFile(path, 'utf8')))
+    const parsed = asPlainRecord(JSON.parse(await readFile(path, 'utf8')))
     const baseUrl = asNonEmptyString(parsed?.baseUrl)
     const fetchedAt = typeof parsed?.fetchedAt === 'number' ? parsed.fetchedAt : 0
     if (!baseUrl || !Array.isArray(parsed?.models)) {
